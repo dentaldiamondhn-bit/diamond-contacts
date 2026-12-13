@@ -13,6 +13,8 @@ import {
   clinicClockTime,
   clinicWallClockTimestamp,
   addMinutesToTime,
+  longDateEsHN,
+  formatClock12Compact,
 } from '@/calendario/rbcAdapter';
 import { TimeClockPicker } from './TimeClockPicker';
 import { useToast } from './Toast';
@@ -108,6 +110,7 @@ export function CreateAppointmentModal({
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('09:30');
   const [procedure, setProcedure] = useState('');
+  const [cubiculo, setCubiculo] = useState<1 | 2 | null>(1);
   const [status, setStatus] = useState<'scheduled' | 'confirmed'>('scheduled');
   const [notes, setNotes] = useState('');
   const [reminders, setReminders] = useState<number[]>([10]);
@@ -169,6 +172,7 @@ export function CreateAppointmentModal({
     autoEndRef.current = true;
     sessionStartRef.current = start;
     setProcedure('');
+    setCubiculo(1);
     setStatus('scheduled');
     setNotes('');
     setReminders(smartDefaultReminders(today, start));
@@ -320,8 +324,8 @@ export function CreateAppointmentModal({
 
   const waMessage = useMemo(() => {
     if (!phoneDigits) return '';
-    return `Hola ${effectivePatientName || 'paciente'}, te confirmamos tu cita${procedure ? ` de ${procedure}` : ''} para el ${date} a las ${startTime}. ¡Te esperamos!`;
-  }, [phoneDigits, effectivePatientName, procedure, date, startTime]);
+    return `Hola ${effectivePatientName || 'paciente'}, te confirmamos tu cita${procedure ? ` de ${procedure}` : ''}:\nDia: ${longDateEsHN(date)}\nHora: ${formatClock12Compact(startTime)} a ${formatClock12Compact(endTime)}\n¡Te esperamos!`;
+  }, [phoneDigits, effectivePatientName, procedure, date, startTime, endTime]);
 
   const submit = async (force = false) => {
     setError(null);
@@ -353,6 +357,7 @@ export function CreateAppointmentModal({
           end_time: endTime,
           procedure: procedure || '',
           dentist: dentistName,
+          cubiculo,
           status,
           notes: notes.trim(),
           reminder_minutes: reminders[0] ?? 30,
@@ -410,10 +415,16 @@ export function CreateAppointmentModal({
           <ModalBody>
             <div className="space-y-3 text-center py-2">
               <p className="text-sm text-zinc-600 dark:text-zinc-300">
-                La cita de <span className="font-semibold">{effectivePatientName || title}</span> fue guardada en la agenda de la
-                clínica para el <span className="font-semibold">{date}</span> a las{' '}
-                <span className="font-semibold">{startTime}</span>.
+                La cita de <span className="font-semibold">{effectivePatientName || title}</span> fue guardada en la agenda de la clínica.
               </p>
+              <div className="space-y-1 text-sm text-zinc-600 dark:text-zinc-300">
+                <p>
+                  <span className="font-semibold">Dia:</span> {longDateEsHN(date)}
+                </p>
+                <p>
+                  <span className="font-semibold">Hora:</span> {formatClock12Compact(startTime)} a {formatClock12Compact(endTime)}
+                </p>
+              </div>
               {phoneDigits && waMessage && (
                 <button
                   type="button"
@@ -765,7 +776,7 @@ export function CreateAppointmentModal({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 mb-1">
                     Estado
@@ -780,6 +791,19 @@ export function CreateAppointmentModal({
                     Teléfono
                   </label>
                   <Input value={formatPhoneDisplay(effectivePhone)} readOnly className="text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 mb-1">
+                    Cubículo
+                  </label>
+                  <Select
+                    value={cubiculo === null ? '' : String(cubiculo)}
+                    onChange={(e) => setCubiculo(e.target.value === '' ? null : (Number(e.target.value) as 1 | 2))}
+                  >
+                    <option value="">Sin asignar</option>
+                    <option value="1">Cubículo 1</option>
+                    <option value="2">Cubículo 2</option>
+                  </Select>
                 </div>
               </div>
 

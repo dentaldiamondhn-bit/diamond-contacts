@@ -70,6 +70,37 @@ export function formatClock12(time?: string | null): string {
   return `${h}:${t.slice(3, 5)} ${suffix}`;
 }
 
+/** `13:05` → `1:05pm` — compact 12-hour clock for WhatsApp messages (no dots/space). */
+export function formatClock12Compact(time?: string | null): string {
+  const t = normalizeTime(time);
+  if (!t) return '';
+  const h24 = Number(t.slice(0, 2));
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  const suffix = h24 >= 12 ? 'pm' : 'am';
+  return `${h}:${t.slice(3, 5)}${suffix}`;
+}
+
+/** `1:00pm a 2:00pm` — the `Hora:` line used in WhatsApp confirmations. */
+export function timeSpanAmPm(start?: string | null, end?: string | null): string {
+  return `${formatClock12Compact(start)} a ${formatClock12Compact(end || start)}`;
+}
+
+// Long es-HN date strings for WhatsApp texts, hard-coded so the wording is
+// deterministic on every ICU.
+const WEEKDAYS_LONG_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MONTHS_LONG_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/** `2026-12-12` → `sábado, 12 de diciembre de 2026` (falls back to the raw key). */
+export function longDateEsHN(dateKey?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateKey || '').trim());
+  if (!m) return dateKey || '';
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const weekday = new Date(Date.UTC(y, mo, d)).getUTCDay();
+  return `${WEEKDAYS_LONG_ES[weekday]}, ${d} de ${MONTHS_LONG_ES[mo]} de ${y}`;
+}
+
 /** `17:45` + 60 → `18:45` (`HH:MM`). Wraps past midnight within the same key. */
 export function addHourToTime(time?: string | null, hours = 1): string {
   const t = normalizeTime(time) || '09:00';

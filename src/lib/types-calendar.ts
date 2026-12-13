@@ -14,6 +14,7 @@ export interface ClinicEvent {
   notes: string;
   description?: string;
   location?: string;
+  cubiculo?: 1 | 2 | null;
   event_type?: 'appointment' | 'consultation' | 'surgery' | 'follow_up' | 'reminder' | 'other';
   status?: 'scheduled' | 'confirmed' | 'cancelled' | 'completed';
   priority?: 'low' | 'medium' | 'high';
