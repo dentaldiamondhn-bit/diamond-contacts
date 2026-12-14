@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerServiceClient } from '@/lib/supabase/server';
 import { authorizeCalendar } from '@/lib/calendarAuth';
-import { CLINIC_TIME_ZONE, clinicWallClockTimestamp } from '@/calendario/rbcAdapter';
+import { CLINIC_TIME_ZONE, clinicWallClockTimestamp, formatClock12 } from '@/calendario/rbcAdapter';
 import {
   findDentistConflicts,
   dentistConflictMessage,
@@ -28,6 +28,67 @@ function normalizeCubiculo(value: unknown): 1 | 2 | null {
   const n = typeof value === 'number' ? value : Number(value);
   if (n === 1 || n === 2) return n;
   throw new ApiValidationError('cubiculo must be 1, 2, or null');
+}
+
+/** Check for cubicle conflicts on a given date/time/cubicle. */
+async function checkCubiculoConflict(
+  supabase: ReturnType<typeof createServerServiceClient>,
+  cubiculo: 1 | 2,
+  date: string,
+  startTime: string,
+  endTime: string,
+  excludeEventId?: number
+): Promise<{ hasConflict: boolean; conflictingEvent?: any; otherCubiculoFree: boolean }> {
+  let query = supabase
+    .from('events')
+    .select('id, patient_name, dentist, start_time, end_time, cubiculo, status')
+    .eq('cubiculo', cubiculo)
+    .eq('date', date)
+    .neq('status', 'cancelled');
+
+  if (excludeEventId) {
+    query = query.neq('id', excludeEventId);
+  }
+
+  const { data: events, error } = await query;
+  if (error) throw error;
+
+  const timeStart = startTime;
+  const timeEnd = endTime;
+
+  for (const event of events || []) {
+    const eventStart = event.start_time;
+    const eventEnd = event.end_time;
+    // Check for time overlap: existing.start < new.end && existing.end > new.start
+    if (eventStart < timeEnd && eventEnd > timeStart) {
+      // Check if the other cubicle is free during this slot
+      const otherCubiculo = cubiculo === 1 ? 2 : 1;
+      const { data: otherEvents } = await supabase
+        .from('events')
+        .select('id, start_time, end_time')
+        .eq('cubiculo', otherCubiculo)
+        .eq('date', date)
+        .neq('status', 'cancelled');
+
+      let otherCubiculoFree = true;
+      if (otherEvents && otherEvents.length > 0) {
+        for (const otherEvent of otherEvents) {
+          if (otherEvent.start_time < timeEnd && otherEvent.end_time > timeStart) {
+            otherCubiculoFree = false;
+            break;
+          }
+        }
+      }
+
+      return {
+        hasConflict: true,
+        conflictingEvent: event,
+        otherCubiculoFree,
+      };
+    }
+  }
+
+  return { hasConflict: false, otherCubiculoFree: true };
 }
 
 class ApiValidationError extends Error {
@@ -166,6 +227,36 @@ export async function POST(req: Request) {
             { status: 409 }
           );
         }
+      }
+    }
+
+    // Cubicle conflict detection
+    const normalizedCubiculo = normalizeCubiculo(cubiculo);
+    if (normalizedCubiculo && !forceConflicts) {
+      const cubiculoConflict = await checkCubiculoConflict(
+        supabase,
+        normalizedCubiculo,
+        effectiveDate,
+        effectiveStart,
+        effectiveEnd
+      );
+      if (cubiculoConflict.hasConflict) {
+        const conflictEvent = cubiculoConflict.conflictingEvent!;
+        const otherCubiculo = normalizedCubiculo === 1 ? 2 : 1;
+        const message = `El ${normalizedCubiculo === 1 ? 'Cubículo 1' : 'Cubículo 2'} ya está ocupado de ${formatClock12(conflictEvent.start_time)} a ${formatClock12(conflictEvent.end_time)} por ${conflictEvent.patient_name || 'un paciente'}${conflictEvent.dentist ? ` (${conflictEvent.dentist})` : ''}.${cubiculoConflict.otherCubiculoFree ? ` El ${otherCubiculo === 1 ? 'Cubículo 1' : 'Cubículo 2'} está libre en ese horario.` : ` El ${otherCubiculo === 1 ? 'Cubículo 1' : 'Cubículo 2'} también está ocupado.`}`;
+        return NextResponse.json(
+          {
+            error: message,
+            code: 'CUBICULO_CONFLICT',
+            conflict: {
+              cubiculo: normalizedCubiculo,
+              conflictingEvent: conflictEvent,
+              otherCubiculoFree: cubiculoConflict.otherCubiculoFree,
+              suggestedCubiculo: cubiculoConflict.otherCubiculoFree ? otherCubiculo : null,
+            },
+          },
+          { status: 409 }
+        );
       }
     }
 

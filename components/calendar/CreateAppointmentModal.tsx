@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback, Fragment } from 'react';
 import { Check, CalendarPlus, MessageCircle, Search, UserRound, Users, X, Trash2, Star } from 'lucide-react';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalBody, ModalFooter } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
@@ -18,6 +18,7 @@ import {
 } from '@/calendario/rbcAdapter';
 import { TimeClockPicker } from './TimeClockPicker';
 import { useToast } from './Toast';
+import CubicleConflictWarningModal from './CubicleConflictWarningModal';
 import { openWhatsAppDirectly, formatPhoneDisplay } from '@/lib/contacts/vcard';
 import { useUser } from '@clerk/nextjs';
 import { cn } from '@/lib/utils';
@@ -139,6 +140,16 @@ export function CreateAppointmentModal({
   const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+
+  // Server-side cubicle conflict (409 CUBICULO_CONFLICT) — offer switch to other cubicle or force-save.
+  const [cubicleConflict, setCubicleConflict] = useState<{
+    cubiculo: 1 | 2;
+    conflictingEvent: { patient_name: string; dentist?: string; start_time: string; end_time: string };
+    otherCubiculoFree: boolean;
+    suggestedCubiculo: 1 | 2 | null;
+    formData: any;
+  } | null>(null);
+  const [cubicleConflictBusy, setCubicleConflictBusy] = useState(false);
 
   // Auto-end (request): while armed, Fin follows Inicio by +30 min. Any manual
   // Fin edit (dial or quick-duration chip) disarms it for the session.
@@ -378,6 +389,28 @@ export function CreateAppointmentModal({
             setSubmitting(false);
             return;
           }
+          if (code === 'CUBICULO_CONFLICT') {
+            setCubicleConflict({ ...(json as any).conflict, formData: {
+              title: title.trim() || `Cita - ${effectivePatientName}`,
+              patient_name: effectivePatientName,
+              phone: phoneDigits,
+              phone_country: phoneCountry,
+              patient_id: linkedPatientId,
+              date,
+              start_time: startTime,
+              end_time: endTime,
+              procedure: procedure || '',
+              dentist: dentistName,
+              cubiculo,
+              status,
+              notes: notes.trim(),
+              reminder_minutes: reminders[0] ?? 30,
+              reminders,
+              invitees: invitees.map((i) => i.id),
+            } });
+            setSubmitting(false);
+            return;
+          }
         }
         throw new Error((json as { error?: string })?.error || 'No se pudo agendar la cita.');
       }
@@ -396,20 +429,45 @@ export function CreateAppointmentModal({
     onClose();
   };
 
+  const handleCubicleSwitchAndSave = async () => {
+    if (!cubicleConflict) return;
+    const formData = { ...cubicleConflict.formData, cubiculo: cubicleConflict.suggestedCubiculo };
+    setCubicleConflictBusy(true);
+    setCubicleConflict(null);
+    try {
+      await submit(false);
+    } finally {
+      setCubicleConflictBusy(false);
+    }
+  };
+
+  const handleCubicleSaveAnyway = async () => {
+    if (!cubicleConflict) return;
+    const formData = cubicleConflict.formData;
+    setCubicleConflictBusy(true);
+    setCubicleConflict(null);
+    try {
+      await submit(true);
+    } finally {
+      setCubicleConflictBusy(false);
+    }
+  };
+
   return (
-    <Modal open={isOpen} onOpenChange={() => resetAndClose()}>
-      <ModalContent>
-        <ModalHeader>
-          <ModalTitle className="flex items-center gap-2">
-            <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
-              style={{ backgroundColor: color }}
-            >
-              <CalendarPlus size={15} className="text-white" />
-            </span>
-            {done ? 'Cita agendada' : 'Agendar cita'}
-          </ModalTitle>
-        </ModalHeader>
+    <Fragment>
+      <Modal open={isOpen} onOpenChange={() => resetAndClose()}>
+        <ModalContent>
+          <ModalHeader>
+            <ModalTitle className="flex items-center gap-2">
+              <span
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+                style={{ backgroundColor: color }}
+              >
+                <CalendarPlus size={15} className="text-white" />
+              </span>
+              {done ? 'Cita agendada' : 'Agendar cita'}
+            </ModalTitle>
+          </ModalHeader>
 
         {done ? (
           <ModalBody>
@@ -854,7 +912,16 @@ export function CreateAppointmentModal({
             </Button>
           )}
         </ModalFooter>
-      </ModalContent>
-    </Modal>
+       </ModalContent>
+      </Modal>
+      <CubicleConflictWarningModal
+        conflict={cubicleConflict}
+        open={!!cubicleConflict}
+        busy={cubicleConflictBusy}
+        onCancel={() => setCubicleConflict(null)}
+        onSwitchAndSave={() => void handleCubicleSwitchAndSave()}
+        onSaveAnyway={() => void handleCubicleSaveAnyway()}
+      />
+    </Fragment>
   );
-}
+  }
