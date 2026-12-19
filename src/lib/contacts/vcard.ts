@@ -1,5 +1,6 @@
 import type { LocalContact, LocalContactEmail, LocalContactPhone } from './db'
 import { fullName } from './db'
+import { digitsOnly, getPhoneFormat, inferCountryCode } from './phoneUtils'
 import { Capacitor } from '@capacitor/core'
 import { AppLauncher } from '@capacitor/app-launcher'
 
@@ -64,9 +65,11 @@ export function formatToE164(phone: string | null | undefined, defaultCountryCod
 
 /**
  * Human-friendly rendering of a phone number for the UI, e.g.
- * "+50499999999" -> "+504 9999-9999". Honduras (country code 504 + 8 national
- * digits) is grouped XXXX-XXXX; other numbers are left as E.164. Display only —
- * dialing and vCard export keep using formatToE164.
+ * "+50499999999" -> "+504 9999-9999", "+15048855983" -> "+1 (504) 885-5983".
+ * The country is inferred from the E.164 prefix (longest known calling code
+ * first) and the national part is grouped with that country's mask; numbers
+ * with no known calling code are left as E.164. Display only — dialing and
+ * vCard export keep using formatToE164.
  */
 export function formatPhoneDisplay(phone: string | null | undefined, defaultCountryCode = '+504'): string {
   const raw = (phone ?? '').trim()
@@ -74,12 +77,13 @@ export function formatPhoneDisplay(phone: string | null | undefined, defaultCoun
   const e164 = formatToE164(raw, defaultCountryCode)
   if (!e164) return raw
   const digits = e164.slice(1)
-  // Honduras: +504 followed by exactly 8 national digits.
-  if (digits.startsWith('504') && digits.length === 11) {
-    const national = digits.slice(3)
-    return `+504 ${national.slice(0, 4)}-${national.slice(4)}`
-  }
-  return e164
+  const cc = inferCountryCode(digits)
+  if (!cc) return e164
+  const ccDigits = digitsOnly(cc)
+  if (!digits.startsWith(ccDigits)) return e164
+  const national = digits.slice(ccDigits.length)
+  if (!national) return e164
+  return `+${ccDigits} ${getPhoneFormat(cc).format(national)}`
 }
 
 const VCARD_MAX_LINE = 75

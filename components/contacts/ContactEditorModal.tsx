@@ -1,12 +1,20 @@
 'use client';
 
 import { useState } from 'react';
-import { Calendar, Plus, Star, X } from 'lucide-react';
+import { Calendar, Star, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LocalContact, LocalLabel, PhoneType } from '@/lib/contacts/db';
 import { fullName, newLocalId } from '@/lib/contacts/db';
 import { createLocalContact, updateLocalContact } from '@/lib/contacts/syncEngine';
-import { formatPhoneDisplay, formatToE164 } from '@/lib/contacts/vcard';
+import {
+  buildE164,
+  countries,
+  digitsOnly,
+  formatPhoneNumber,
+  getPhonePlaceholder,
+  inferCountryCode,
+  splitStoredPhone,
+} from '@/lib/contacts/phoneUtils';
 import { Modal, ModalContent, ModalHeader, ModalTitle, ModalBody, ModalFooter } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
@@ -17,6 +25,9 @@ import { ContactAvatar } from './ContactAvatar';
 interface DraftPhone {
   id: string;
   type: PhoneType;
+  /** Dial code selected in the country picker (e.g. '504'). */
+  country: string;
+  /** National number only (never includes the dial code), masked per country. */
   phone_number: string;
   is_primary: boolean;
 }
@@ -54,25 +65,103 @@ function draftFromContact(c: LocalContact): DraftContact {
     is_favorite: c.is_favorite,
     is_archived: c.is_archived,
     label_ids: [...c.label_ids],
-    phones: c.phones.map((p) => ({ id: p.id, type: p.type, phone_number: p.phone_number, is_primary: p.is_primary ?? false })),
+    phones: c.phones.map((p) => {
+      const { country, national } = splitStoredPhone(p.phone_number, p.country);
+      return { id: p.id, type: p.type, country, phone_number: national, is_primary: p.is_primary ?? false };
+    }),
   };
 }
 
+function emptyPhoneDraft(): DraftPhone {
+  return { id: newLocalId(), type: 'mobile', country: '504', phone_number: '', is_primary: false };
+}
+
 /**
- * Auto-formats a Honduras phone number as the user types: +504 XXXX-XXXX.
- * Display only — save() still normalizes to E.164 via formatToE164.
+ * Applies a phone-row edit: typing masks the national digits with the
+ * selected country's format; pasting a full international number ('+52 …')
+ * switches the country picker to the inferred code and re-masks the rest;
+ * changing the country re-masks the digits already typed. Display only —
+ * save() rebuilds E.164 via buildE164.
  */
-function formatPhoneInput(raw: string): string {
-  const digits = raw.replace(/[^\d]/g, '')
-  if (!digits) return ''
-  // Assume Honduras (504) national number, 8 digits
-  if (digits.startsWith('504')) {
-    const national = digits.slice(3)
-    if (national.length <= 4) return national ? `+504 ${national}` : '+504 '
-    return `+504 ${national.slice(0, 4)}-${national.slice(4, 8)}`
+function applyPhoneChange(p: DraftPhone, patch: Partial<DraftPhone>): DraftPhone {
+  const next = { ...p, ...patch };
+  if (patch.phone_number !== undefined) {
+    const pasted = patch.phone_number.trim();
+    if (pasted.startsWith('+')) {
+      const inferred = inferCountryCode(pasted);
+      if (inferred) {
+        next.country = inferred;
+        next.phone_number = formatPhoneNumber(digitsOnly(pasted).slice(inferred.length), inferred);
+      } else {
+        next.phone_number = formatPhoneNumber(pasted, p.country);
+      }
+    } else {
+      next.phone_number = formatPhoneNumber(pasted, next.country);
+    }
   }
-  if (digits.length <= 4) return `+504 ${digits}`
-  return `+504 ${digits.slice(0, 4)}-${digits.slice(4, 8)}`
+  if (patch.country !== undefined && patch.country !== p.country) {
+    next.phone_number = formatPhoneNumber(next.phone_number, next.country);
+  }
+  return next;
+}
+
+interface PhoneRowProps {
+  phone: DraftPhone;
+  onChange: (patch: Partial<DraftPhone>) => void;
+  onRemove: () => void;
+}
+
+function PhoneRow({ phone, onChange, onRemove }: PhoneRowProps) {
+  return (
+    <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/70 p-2 space-y-2">
+      <div className="flex items-center gap-2">
+        <Select
+          aria-label="Tipo de teléfono"
+          value={phone.type}
+          onChange={(e) => onChange({ type: e.target.value as PhoneType })}
+          className="flex-1"
+        >
+          <option value="mobile">Celular</option>
+          <option value="work">Trabajo</option>
+          <option value="home">Casa</option>
+          <option value="whatsapp">WhatsApp</option>
+          <option value="fax">Fax</option>
+          <option value="other">Otro</option>
+        </Select>
+        <Select
+          aria-label="Código de país"
+          value={phone.country}
+          onChange={(e) => onChange({ country: e.target.value })}
+          className="flex-1"
+        >
+          {countries.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.flag} {c.name} (+{c.code})
+            </option>
+          ))}
+        </Select>
+        <button type="button" onClick={onRemove} aria-label="Eliminar teléfono" className="text-slate-400 hover:text-rose-500 shrink-0">
+          <X size={16} />
+        </button>
+      </div>
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden
+          className="shrink-0 flex h-10 items-center rounded-xl border border-slate-200/80 bg-white/70 px-3 text-sm font-medium text-slate-700 dark:border-slate-700/70 dark:bg-slate-800/70 dark:text-slate-200"
+        >
+          +{phone.country}
+        </span>
+        <Input
+          aria-label="Número de teléfono"
+          placeholder={getPhonePlaceholder(phone.country)}
+          inputMode="tel"
+          autoComplete="tel"
+          value={phone.phone_number}
+          onChange={(e) => onChange({ phone_number: e.target.value })}
+        />
+      </div>
+    </div>
+  );
 }
 
 interface ContactEditorModalProps {
@@ -88,6 +177,9 @@ export function ContactEditorModal({ open, editing, userId, labels, onClose, onC
   const [draft, setDraft] = useState<DraftContact>(() =>
     editing ? draftFromContact(editing) : emptyDraft(),
   );
+  // Trailing "add another number" row. It is part of the form (no button to
+  // reveal an input) and only persisted on save when it holds digits.
+  const [extraPhone, setExtraPhone] = useState<DraftPhone>(() => emptyPhoneDraft());
 
   if (!open) return null;
 
@@ -100,26 +192,8 @@ export function ContactEditorModal({ open, editing, userId, labels, onClose, onC
       label_ids: d.label_ids.includes(id) ? d.label_ids.filter((l) => l !== id) : [...d.label_ids, id],
     }));
 
-  const addPhone = () =>
-    set('phones', [
-      ...draft.phones,
-      {
-        id: newLocalId(),
-        type: 'mobile',
-        phone_number: draft.phones.length === 0 ? '+504 ' : '',
-        is_primary: draft.phones.length === 0,
-      },
-    ]);
-
   const updatePhone = (id: string, patch: Partial<DraftPhone>) =>
-    set('phones', draft.phones.map((p) => {
-      if (p.id !== id) return p
-      const next = { ...p, ...patch }
-      if (patch.phone_number !== undefined) {
-        next.phone_number = formatPhoneInput(patch.phone_number)
-      }
-      return next
-    }));
+    set('phones', draft.phones.map((p) => (p.id === id ? applyPhoneChange(p, patch) : p)));
 
   const removePhone = (id: string) => set('phones', draft.phones.filter((p) => p.id !== id));
 
@@ -129,7 +203,8 @@ export function ContactEditorModal({ open, editing, userId, labels, onClose, onC
 
   const save = async (): Promise<LocalContact | undefined> => {
     if (!userId) return;
-    const phones = draft.phones.filter((p) => p.phone_number.trim());
+    const candidates = [...draft.phones, extraPhone];
+    const phones = candidates.filter((p) => digitsOnly(p.phone_number));
     if (phones.length > 0 && !phones.some((p) => p.is_primary)) phones[0].is_primary = true;
     const payload = {
       first_name: draft.first_name || null,
@@ -142,7 +217,8 @@ export function ContactEditorModal({ open, editing, userId, labels, onClose, onC
       phones: phones.map((p) => ({
         id: p.id,
         type: p.type,
-        phone_number: formatToE164(p.phone_number, '+504'),
+        country: p.country,
+        phone_number: buildE164(p.phone_number, p.country),
         is_primary: p.is_primary,
       })),
     };
@@ -182,35 +258,21 @@ export function ContactEditorModal({ open, editing, userId, labels, onClose, onC
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-2">
-              {sectionTitle('Teléfonos')}
-              <Button type="button" size="sm" variant="outline" onClick={addPhone}>
-                <Plus size={14} className="mr-1" /> Agregar
-              </Button>
-            </div>
+            <div className="mb-2">{sectionTitle('Teléfonos')}</div>
             <div className="space-y-2">
               {draft.phones.map((p) => (
-                <div key={p.id} className="flex items-center gap-2">
-                  <Select aria-label="Tipo de teléfono" value={p.type} onChange={(e) => updatePhone(p.id, { type: e.target.value as PhoneType })} className="w-32 shrink-0">
-                    <option value="mobile">Celular</option>
-                    <option value="work">Trabajo</option>
-                    <option value="home">Casa</option>
-                    <option value="whatsapp">WhatsApp</option>
-                    <option value="fax">Fax</option>
-                    <option value="other">Otro</option>
-                  </Select>
-                  <Input
-                    aria-label="Número de teléfono"
-                    placeholder="+504 0000-0000"
-                    value={p.phone_number}
-                    onChange={(e) => updatePhone(p.id, { phone_number: e.target.value })}
-                  />
-                  <button type="button" onClick={() => removePhone(p.id)} aria-label="Eliminar teléfono" className="text-slate-400 hover:text-rose-500 shrink-0">
-                    <X size={16} />
-                  </button>
-                </div>
+                <PhoneRow
+                  key={p.id}
+                  phone={p}
+                  onChange={(patch) => updatePhone(p.id, patch)}
+                  onRemove={() => removePhone(p.id)}
+                />
               ))}
-              {draft.phones.length === 0 && <p className="text-sm text-slate-400">Sin números de teléfono.</p>}
+              <PhoneRow
+                phone={extraPhone}
+                onChange={(patch) => setExtraPhone((x) => applyPhoneChange(x, patch))}
+                onRemove={() => setExtraPhone(emptyPhoneDraft())}
+              />
             </div>
           </div>
 
