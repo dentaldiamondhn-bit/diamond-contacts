@@ -40,9 +40,13 @@ export function clinicClockTime(date: Date = new Date()): string {
 
 /** Coerce a stored clock value to `HH:MM` (strips stray `:ss` suffixes, blanks). */
 export function normalizeTime(time?: string | null): string {
-  const [h, mi] = (time ?? '').split(':');
-  const hh = String(Number(h));
-  const mm = (mi || '').slice(0, 2) || '00';
+  const raw = (time ?? '').trim();
+  if (!raw) return '';
+  const [h, mi] = raw.split(':');
+  // Re-pad: `Number('08')` drops the leading zero, which used to fail the
+  // 2-digit check and blank out every hour before 10:00 (e.g. 08:00 → '').
+  const hh = String(Number(h)).padStart(2, '0');
+  const mm = ((mi || '').slice(0, 2) || '0').padStart(2, '0');
   const valid = /^\d{2}$/.test(hh) && Number(hh) <= 23 && /^\d{2}$/.test(mm) && Number(mm) <= 59;
   return valid ? `${hh}:${mm}` : '';
 }
