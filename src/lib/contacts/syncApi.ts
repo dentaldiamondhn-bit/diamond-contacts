@@ -46,7 +46,7 @@ export interface RemoteContactRow {
   created_at?: string | null;
   updated_at?: string | null;
   deleted_at?: string | null;
-  contact_phones?: Array<{ id: string; type: string; phone_number: string; is_primary?: boolean }> | null;
+  contact_phones?: Array<{ id: string; type: string; phone_number: string; phone_country?: string | null; is_primary?: boolean }> | null;
   contact_emails?: Array<{ id: string; type: string; email: string; is_primary?: boolean }> | null;
 }
 

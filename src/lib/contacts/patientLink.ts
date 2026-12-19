@@ -160,7 +160,13 @@ export async function linkContactToPatient(contact: LocalContact, patient: Patie
   if (displayPhone && phoneLocal && !contact.phones.some((p) => localPart(p.phone_number) === phoneLocal)) {
     patchContact.phones = [
       ...contact.phones,
-      { id: newLocalId(), type: 'mobile', phone_number: displayPhone, is_primary: contact.phones.length === 0 },
+      {
+        id: newLocalId(),
+        type: 'mobile',
+        country: digits(patient.codigopais) || undefined,
+        phone_number: displayPhone,
+        is_primary: contact.phones.length === 0,
+      },
     ]
   }
 

@@ -18,6 +18,8 @@ export interface LocalContactPhone {
   id: string
   type: PhoneType
   phone_number: string
+  /** Dial code of the number's country (e.g. '504'); edit/display metadata. */
+  country?: string
   is_primary?: boolean
 }
 

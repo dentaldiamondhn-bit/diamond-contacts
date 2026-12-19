@@ -91,6 +91,7 @@ export async function POST(req: NextRequest) {
             contact_id: p.contact_id,
             type: p.type,
             phone_number: p.phone_number,
+            phone_country: p.phone_country ?? null,
             is_primary: !!p.is_primary,
           })),
         )

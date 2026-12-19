@@ -1,5 +1,6 @@
 import { pullRemoteData, pushRemoteData } from './syncApi'
 import { formatToE164 } from './vcard'
+import { normalizePhoneToE164 } from './phoneUtils'
 import {
   NativeContactsBridge,
   notifyNativeContactsChanged,
@@ -86,6 +87,7 @@ interface RemotePhoneRow {
   id: string
   type: PhoneType | string
   phone_number: string
+  phone_country?: string | null
   is_primary?: boolean
 }
 
@@ -174,6 +176,7 @@ function toLocalContact(row: RemoteContactRow, userId: string): LocalContact {
         ? (p.type as PhoneType)
         : 'other',
       phone_number: p.phone_number,
+      country: p.phone_country ?? undefined,
       is_primary: !!p.is_primary,
     })),
     emails: (row.contact_emails ?? []).map((e) => ({
@@ -322,6 +325,7 @@ async function runPushLocalChanges(userId: string): Promise<number> {
             contact_id: id,
             type: p.type,
             phone_number: p.phone_number,
+            phone_country: p.country ?? null,
             is_primary: !!p.is_primary,
           })
         }
@@ -700,7 +704,7 @@ export interface NewContactInput {
   is_favorite?: boolean
   is_archived?: boolean
   label_ids?: string[]
-  phones: { id?: string; type: PhoneType; phone_number: string; is_primary?: boolean }[]
+  phones: { id?: string; type: PhoneType; phone_number: string; country?: string | null; is_primary?: boolean }[]
   emails: { id?: string; type: EmailType; email: string; is_primary?: boolean }[]
 }
 
@@ -727,7 +731,8 @@ export async function createLocalContact(userId: string, input: NewContactInput)
     phones: input.phones.map((p) => ({
       id: p.id ?? newLocalId(),
       type: p.type,
-      phone_number: formatToE164(p.phone_number, '+504'),
+      country: p.country ?? undefined,
+      phone_number: normalizePhoneToE164(p.phone_number, p.country),
       is_primary: p.is_primary ?? false,
     })),
     emails: input.emails.map((e) => ({
@@ -783,7 +788,7 @@ export async function updateLocalContact(id: string, patch: UpdateContactPatch):
     ...rest,
     ...(label_ids !== undefined ? { label_ids } : {}),
     ...(phones !== undefined
-      ? { phones: phones.map((p) => ({ ...p, phone_number: formatToE164(p.phone_number, '+504') })) }
+      ? { phones: phones.map((p) => ({ ...p, phone_number: normalizePhoneToE164(p.phone_number, p.country) })) }
       : {}),
     version: (existing.version ?? 1) + 1,
     updated_at: new Date().toISOString(),
