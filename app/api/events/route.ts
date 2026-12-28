@@ -57,8 +57,8 @@ async function checkCubiculoConflict(
   const timeEnd = endTime;
 
   for (const event of events || []) {
-    const eventStart = event.start_time;
-    const eventEnd = event.end_time;
+    const eventStart = normalizeStoredTime(event.start_time);
+    const eventEnd = normalizeStoredTime(event.end_time);
     // Check for time overlap: existing.start < new.end && existing.end > new.start
     if (eventStart < timeEnd && eventEnd > timeStart) {
       // Check if the other cubicle is free during this slot
@@ -73,7 +73,7 @@ async function checkCubiculoConflict(
       let otherCubiculoFree = true;
       if (otherEvents && otherEvents.length > 0) {
         for (const otherEvent of otherEvents) {
-          if (otherEvent.start_time < timeEnd && otherEvent.end_time > timeStart) {
+          if (normalizeStoredTime(otherEvent.start_time) < timeEnd && normalizeStoredTime(otherEvent.end_time) > timeStart) {
             otherCubiculoFree = false;
             break;
           }
