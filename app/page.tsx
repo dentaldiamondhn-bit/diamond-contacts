@@ -34,6 +34,7 @@ import {
   recoverErroneousTombstones,
 } from '@/lib/contacts/syncEngine';
 import { exportContacts } from '@/lib/contacts/vcard';
+import { digitsOnly, splitStoredPhone } from '@/lib/contacts/phoneUtils';
 import { monolithMenuUrl } from '@/lib/monolith';
 import { ContactSidebar } from '@/components/contacts/ContactSidebar';
 import { MobileSidebarSheet } from '@/components/contacts/MobileSidebarSheet';
@@ -395,11 +396,16 @@ const labelList = useMemo(() => labels ?? [], [labels]);
   const appointmentPrefill = useMemo<PrefilledContact | null>(() => {
     if (!appointmentContact) return null;
     const main = primaryPhone(appointmentContact);
+    const split: { country: string; national: string } = main
+      ? splitStoredPhone(main.phone_number, main.country)
+      : { country: '504', national: '' };
+    const { national } = split;
     return {
       id: appointmentContact.id,
       first_name: appointmentContact.first_name ?? '',
       last_name: appointmentContact.last_name ?? '',
-      phone: main?.phone_number,
+      phone: digitsOnly(national),
+      phone_country: main?.country ?? null,
       email: appointmentContact.emails[0]?.email,
       patient_id: appointmentContact.patient_id,
     };
