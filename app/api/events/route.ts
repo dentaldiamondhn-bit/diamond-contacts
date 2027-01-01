@@ -188,11 +188,34 @@ export async function GET(req: NextRequest) {
   try {
     const supabase = createServerServiceClient();
     const locationFilter = locationIdParam || (await getActiveClinicLocationForUser(userId)).id || null;
-    let query = supabase.from('events').select('*').eq('user_id', userId);
+    const aliasIds = [userId];
+    const { data: inviteeRows } = await supabase
+      .from('event_invitees')
+      .select('event_id')
+      .in('user_id', aliasIds);
+    const inviteeEventIds = (inviteeRows ?? [])
+      .map((r) => Number(r.event_id))
+      .filter((n) => Number.isFinite(n));
+
+    // Owned events are scoped to the active clinic branch; invited events stay
+    // visible across branches so cross-location invitations appear in the
+    // invitee's calendar.
+    const orParts: string[] = [];
+    if (locationFilter) {
+      orParts.push(
+        `and(user_id.in.(${aliasIds.join(',')}),location_id.eq.${locationFilter})`
+      );
+    } else {
+      orParts.push(`user_id.in.(${aliasIds.join(',')})`);
+    }
+    if (inviteeEventIds.length > 0) {
+      orParts.push(`id.in.(${inviteeEventIds.join(',')})`);
+    }
+
+    let query = supabase.from('events').select('*').or(orParts.join(','));
 
     if (dateFrom) query = query.gte('date', dateFrom);
     if (dateTo) query = query.lte('date', dateTo);
-    if (locationFilter) query = query.eq('location_id', locationFilter);
 
     const { data, error: dbError } = await query
       .order('date', { ascending: true })
