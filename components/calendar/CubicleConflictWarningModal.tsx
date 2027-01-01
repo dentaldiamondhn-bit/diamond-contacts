@@ -4,7 +4,8 @@ import { AlertTriangle, Loader2, Box } from 'lucide-react';
 import { formatClock12 } from '@/calendario/rbcAdapter';
 
 interface CubiculoConflict {
-  cubiculo: 1 | 2;
+  cubiculo: number;
+  cubicleName?: string;
   conflictingEvent: {
     patient_name: string;
     dentist?: string;
@@ -12,7 +13,8 @@ interface CubiculoConflict {
     end_time: string;
   };
   otherCubiculoFree: boolean;
-  suggestedCubiculo: 1 | 2 | null;
+  suggestedCubiculo: number | null;
+  suggestedCubicleName?: string | null;
 }
 
 interface Props {
@@ -35,7 +37,10 @@ export default function CubicleConflictWarningModal({
   if (!open || !conflict) return null;
 
   const currentCubiculo = conflict.cubiculo;
-  const otherCubiculo = currentCubiculo === 1 ? 2 : 1;
+  const cubicleName = conflict.cubicleName || `Cubículo ${currentCubiculo}`;
+  const suggestedName =
+    conflict.suggestedCubicleName ||
+    (conflict.suggestedCubiculo !== null ? `Cubículo ${conflict.suggestedCubiculo}` : 'otro cubículo');
   const conflictingEvent = conflict.conflictingEvent;
 
   return (
@@ -48,7 +53,7 @@ export default function CubicleConflictWarningModal({
           <div>
             <h3 className="text-lg font-bold text-zinc-800 dark:text-zinc-100">Conflicto de Cubículo</h3>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">
-              El Cubículo {currentCubiculo} ya está ocupado en ese horario.
+              El {cubicleName} ya está ocupado en ese horario.
             </p>
           </div>
         </div>
@@ -71,19 +76,19 @@ export default function CubicleConflictWarningModal({
               </p>
             )}
             <p>
-              <span className="font-medium">Cubículo:</span> {currentCubiculo}
+              <span className="font-medium">Cubículo:</span> {cubicleName}
             </p>
           </div>
         </div>
 
         <p className="mb-5 text-xs text-zinc-400 dark:text-zinc-500">
           {conflict.otherCubiculoFree
-            ? `El Cubículo ${otherCubiculo} está libre en ese horario. Puedes cambiar automáticamente y guardar.`
-            : `El Cubículo ${otherCubiculo} también está ocupado. Debes elegir otro horario o guardar de todos modos.`}
+            ? `El ${suggestedName} está libre en ese horario. Puedes cambiar automáticamente y guardar.`
+            : `No hay otro cubículo libre en ese horario. Debes elegir otro horario o guardar de todos modos.`}
         </p>
 
         <div className="flex flex-col gap-2">
-          {conflict.otherCubiculoFree && conflict.suggestedCubiculo && (
+          {conflict.otherCubiculoFree && conflict.suggestedCubiculo !== null && (
             <button
               onClick={onSwitchAndSave}
               disabled={busy}
@@ -95,7 +100,7 @@ export default function CubicleConflictWarningModal({
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                 </svg>
               )}
-              {busy ? 'Cambiando y guardando…' : `Cambiar a Cubículo ${otherCubiculo} y guardar`}
+              {busy ? 'Cambiando y guardando…' : `Cambiar a ${suggestedName} y guardar`}
             </button>
           )}
           <button
@@ -103,7 +108,7 @@ export default function CubicleConflictWarningModal({
             disabled={busy}
             className="inline-flex items-center justify-center rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 disabled:opacity-50 px-3 py-2 text-sm font-medium text-amber-700 dark:text-amber-300 transition-colors"
           >
-            {busy ? 'Guardando…' : `Guardar en Cubículo ${currentCubiculo} de todos modos`}
+            {busy ? 'Guardando…' : `Guardar en ${cubicleName} de todos modos`}
           </button>
           <button
             onClick={onCancel}

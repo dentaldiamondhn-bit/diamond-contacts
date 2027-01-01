@@ -22,6 +22,10 @@ import CubicleConflictWarningModal from './CubicleConflictWarningModal';
 import { openWhatsAppDirectly, formatPhoneDisplay } from '@/lib/contacts/vcard';
 import { useUser } from '@clerk/nextjs';
 import { cn } from '@/lib/utils';
+import { useActiveClinicLocation } from '@/hooks/useActiveClinicLocation';
+import { getClinicBusinessHours } from '@/lib/clinicHours';
+import { getClinicContactLines } from '@/lib/clinicDisplay';
+import { getActiveClinicCubicles, defaultCubicleForLocation } from '@/lib/clinicCubicles';
 
 export interface PrefilledContact {
   id: string;
@@ -104,6 +108,9 @@ export function CreateAppointmentModal({
   onSuccess,
 }: CreateAppointmentModalProps) {
   const { push } = useToast();
+  const { location: activeLocation } = useActiveClinicLocation();
+  const cubicleOptions = getActiveClinicCubicles(activeLocation?.cubicles);
+  const showCubicleSelector = cubicleOptions.length > 1;
   const patientName = useMemo(() => {
     if (!prefilledContact) return '';
     return [prefilledContact.first_name, prefilledContact.last_name].filter(Boolean).join(' ').trim();
@@ -114,7 +121,7 @@ export function CreateAppointmentModal({
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('09:30');
   const [procedure, setProcedure] = useState('');
-  const [cubiculo, setCubiculo] = useState<1 | 2 | null>(1);
+  const [cubiculo, setCubiculo] = useState<number | null>(1);
   const [status, setStatus] = useState<'scheduled' | 'confirmed'>('scheduled');
   const [notes, setNotes] = useState('');
   const [reminders, setReminders] = useState<number[]>([10]);
@@ -146,10 +153,12 @@ export function CreateAppointmentModal({
 
   // Server-side cubicle conflict (409 CUBICULO_CONFLICT) — offer switch to other cubicle or force-save.
   const [cubicleConflict, setCubicleConflict] = useState<{
-    cubiculo: 1 | 2;
+    cubiculo: number;
+    cubicleName?: string;
     conflictingEvent: { patient_name: string; dentist?: string; start_time: string; end_time: string };
     otherCubiculoFree: boolean;
-    suggestedCubiculo: 1 | 2 | null;
+    suggestedCubiculo: number | null;
+    suggestedCubicleName?: string | null;
     formData: any;
   } | null>(null);
   const [cubicleConflictBusy, setCubicleConflictBusy] = useState(false);
@@ -177,7 +186,9 @@ export function CreateAppointmentModal({
   useEffect(() => {
     if (!isOpen) return;
     const now = clinicClockTime();
-    const start = nextHalfHourSlot(now);
+    const hours = getClinicBusinessHours(activeLocation?.business_hours);
+    const candidate = nextHalfHourSlot(now);
+    const start = candidate < hours.open || candidate >= hours.close ? hours.open : candidate;
     const today = clinicDateKey();
     setTitle(`Cita - ${patientName}`.trim());
     setDate(today);
@@ -186,7 +197,7 @@ export function CreateAppointmentModal({
     autoEndRef.current = true;
     sessionStartRef.current = start;
     setProcedure('');
-    setCubiculo(1);
+    setCubiculo(defaultCubicleForLocation(activeLocation?.cubicles));
     setStatus('scheduled');
     setNotes('');
     setReminders(smartDefaultReminders(today, start));
@@ -243,7 +254,18 @@ export function CreateAppointmentModal({
             setFavoritesLoaded(true);
           });
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, patientName, clerkUser?.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const active = getActiveClinicCubicles(activeLocation?.cubicles);
+    setCubiculo((prev) => {
+      if (prev !== null && active.some((c) => c.id === prev)) return prev;
+      if (prev === null && active.length > 1) return null;
+      return active.length === 1 ? active[0].id : null;
+    });
+  }, [isOpen, activeLocation]);
 
   // Auto-end sync: while auto-mode is armed, end follows start by +30 min. Once
   // the user takes over Fin, only an ordering violation (end ≤ start) pushes it.
@@ -338,10 +360,12 @@ export function CreateAppointmentModal({
 
   const waMessage = useMemo(() => {
     if (!phoneDigits) return '';
-    return `Hola ${effectivePatientName || 'paciente'}, te confirmamos tu cita${procedure ? ` de ${procedure}` : ''}:\nDia: ${longDateEsHN(date)}\nHora: ${formatClock12Compact(startTime)} a ${formatClock12Compact(endTime)}\n¡Te esperamos!`;
-  }, [phoneDigits, effectivePatientName, procedure, date, startTime, endTime]);
+    const contactLines = getClinicContactLines(activeLocation);
+    const clinicBlock = contactLines.length ? `\n${contactLines.join('\n')}` : '';
+    return `Hola ${effectivePatientName || 'paciente'}, te confirmamos tu cita${procedure ? ` de ${procedure}` : ''}:\nDia: ${longDateEsHN(date)}\nHora: ${formatClock12Compact(startTime)} a ${formatClock12Compact(endTime)}${clinicBlock}\n¡Te esperamos!`;
+  }, [phoneDigits, effectivePatientName, procedure, date, startTime, endTime, activeLocation]);
 
-  const submit = async (force = false) => {
+  const submit = async (force = false, formDataOverride: Record<string, any> | null = null) => {
     setError(null);
     setConflict(null);
     setSubmitting(true);
@@ -357,26 +381,30 @@ export function CreateAppointmentModal({
       // never be sent as `patient_id` (it would link to a non-existent EHR).
       const linkedPatientId =
         selectedPatient?.paciente_id ?? prefilledContact?.patient_id ?? null;
+      const payload = formDataOverride ?? {
+        title: title.trim() || `Cita - ${effectivePatientName}`,
+        patient_name: effectivePatientName,
+        phone: phoneDigits,
+        phone_country: phoneCountry,
+        patient_id: linkedPatientId,
+        date,
+        start_time: startTime,
+        end_time: endTime,
+        procedure: procedure || '',
+        dentist: dentistName,
+        location_id: activeLocation?.id || '',
+        cubiculo,
+        status,
+        notes: notes.trim(),
+        reminder_minutes: reminders[0] ?? 30,
+        reminders,
+        invitees: invitees.map((i) => i.id),
+      };
       const res = await fetch('/api/events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title.trim() || `Cita - ${effectivePatientName}`,
-          patient_name: effectivePatientName,
-          phone: phoneDigits,
-          phone_country: phoneCountry,
-          patient_id: linkedPatientId,
-          date,
-          start_time: startTime,
-          end_time: endTime,
-          procedure: procedure || '',
-          dentist: dentistName,
-          cubiculo,
-          status,
-          notes: notes.trim(),
-          reminder_minutes: reminders[0] ?? 30,
-          reminders,
-          invitees: invitees.map((i) => i.id),
+          ...payload,
           force_conflict: force,
         }),
       });
@@ -393,24 +421,7 @@ export function CreateAppointmentModal({
             return;
           }
           if (code === 'CUBICULO_CONFLICT') {
-            setCubicleConflict({ ...(json as any).conflict, formData: {
-              title: title.trim() || `Cita - ${effectivePatientName}`,
-              patient_name: effectivePatientName,
-              phone: phoneDigits,
-              phone_country: phoneCountry,
-              patient_id: linkedPatientId,
-              date,
-              start_time: startTime,
-              end_time: endTime,
-              procedure: procedure || '',
-              dentist: dentistName,
-              cubiculo,
-              status,
-              notes: notes.trim(),
-              reminder_minutes: reminders[0] ?? 30,
-              reminders,
-              invitees: invitees.map((i) => i.id),
-            } });
+            setCubicleConflict({ ...(json as any).conflict, formData: payload });
             setSubmitting(false);
             return;
           }
@@ -433,12 +444,12 @@ export function CreateAppointmentModal({
   };
 
   const handleCubicleSwitchAndSave = async () => {
-    if (!cubicleConflict) return;
+    if (!cubicleConflict || cubicleConflict.suggestedCubiculo === null) return;
     const formData = { ...cubicleConflict.formData, cubiculo: cubicleConflict.suggestedCubiculo };
     setCubicleConflictBusy(true);
     setCubicleConflict(null);
     try {
-      await submit(false);
+      await submit(false, formData);
     } finally {
       setCubicleConflictBusy(false);
     }
@@ -450,7 +461,7 @@ export function CreateAppointmentModal({
     setCubicleConflictBusy(true);
     setCubicleConflict(null);
     try {
-      await submit(true);
+      await submit(true, formData);
     } finally {
       setCubicleConflictBusy(false);
     }
@@ -853,19 +864,24 @@ export function CreateAppointmentModal({
                   </label>
                   <Input value={formatPhoneDisplay(effectivePhone, `+${phoneCountry}`)} readOnly className="text-sm" />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 mb-1">
-                    Cubículo
-                  </label>
-                  <Select
-                    value={cubiculo === null ? '' : String(cubiculo)}
-                    onChange={(e) => setCubiculo(e.target.value === '' ? null : (Number(e.target.value) as 1 | 2))}
-                  >
-                    <option value="">Sin asignar</option>
-                    <option value="1">Cubículo 1</option>
-                    <option value="2">Cubículo 2</option>
-                  </Select>
-                </div>
+                {showCubicleSelector && (
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 mb-1">
+                      Cubículo
+                    </label>
+                    <Select
+                      value={cubiculo === null ? '' : String(cubiculo)}
+                      onChange={(e) => setCubiculo(e.target.value === '' ? null : Number(e.target.value))}
+                    >
+                      <option value="">Sin asignar</option>
+                      {cubicleOptions.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
               </div>
 
               <div>

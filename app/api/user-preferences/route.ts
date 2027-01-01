@@ -26,6 +26,7 @@ export async function GET(_req: NextRequest) {
     favorite_invitees: Array.isArray(data?.favorite_invitees) ? data.favorite_invitees : [],
     page_preferences: data?.page_preferences ?? {},
     global_preferences: data?.global_preferences ?? {},
+    active_location_id: data?.active_location_id ?? null,
     updated_at: data?.updated_at ?? null,
   });
 }

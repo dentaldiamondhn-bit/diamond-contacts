@@ -17,6 +17,7 @@ export interface UserPreferences {
     language?: string;
     [key: string]: any;
   };
+  active_location_id?: string | null;
   updated_at?: string;
 }
 
@@ -78,6 +79,7 @@ export class UserPreferencesService {
         clerk_user_id: current.clerk_user_id,
         page_preferences: pagePrefs,
         global_preferences: globalPrefs,
+        active_location_id: current.active_location_id ?? null,
         updated_at: new Date().toISOString(),
       };
       const data = await apiJson<UserPreferences>(``, { method: 'PUT', body: JSON.stringify(updated) });
@@ -115,6 +117,7 @@ export class UserPreferencesService {
         clerk_user_id: current.clerk_user_id,
         page_preferences: pagePrefs,
         global_preferences: globalPrefs,
+        active_location_id: current.active_location_id ?? null,
         updated_at: new Date().toISOString(),
       };
       const data = await apiJson<UserPreferences>(``, { method: 'PUT', body: JSON.stringify(updated) });
